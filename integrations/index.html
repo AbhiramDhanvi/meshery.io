@@ -54,6 +54,13 @@ permalink: /integrations/
     border: 1px solid var(--brand-color-primary);
   }
 
+  .element:focus-visible {
+    box-shadow: 0px 0px 12px var(--brand-color-secondary);
+    border: 1px solid var(--brand-color-primary);
+    outline: 2px solid var(--brand-color-secondary);
+    outline-offset: 2px;
+  }
+
   .element .number {
     position: absolute;
     top: 20px;
@@ -192,7 +199,7 @@ permalink: /integrations/
     <button id="sphere">SPHERE</button>
     <button id="helix">HELIX</button>
     <button id="grid">GRID</button>
-    <button id="list" onclick="window.open('https://docs.meshery.io/extensions/integrations', '_blank')">LIST</button>
+    <button id="list" onclick="window.open('https://docs.meshery.io/extensions/integrations', '_blank', 'noopener,noreferrer')">LIST</button>
   </div>
   <div id="search">
     <input
@@ -244,6 +251,48 @@ permalink: /integrations/
   const objects = [];
   const targets = { table: [], sphere: [], helix: [], grid: [] };
 
+  function hasControlOrBackslash(value) {
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+    }
+    return false;
+  }
+
+  function getSafeUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return "";
+    const trimmed = rawUrl.trim();
+    if (!trimmed || hasControlOrBackslash(trimmed)) return "";
+    if (trimmed.startsWith("/")) {
+      return trimmed.startsWith("//") ? "" : trimmed;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return trimmed;
+      }
+    } catch {
+      return "";
+    }
+    return "";
+  }
+
+  function openTileUrl(rawUrl) {
+    const safeUrl = getSafeUrl(rawUrl);
+    if (safeUrl) {
+      window.location.assign(safeUrl);
+    }
+  }
+
+  function showLoadError(container) {
+    if (!container) return;
+    container.textContent = "";
+    const message = document.createElement("p");
+    message.textContent =
+      "Could not load integrations. Please try refreshing the page.";
+    container.appendChild(message);
+  }
+
   function hideLoader() {
     const loader = document.querySelector(".loader");
     if (!loader) return;
@@ -261,11 +310,7 @@ permalink: /integrations/
       const { default: data } = await import("{{ '/integrations/data.js' | relative_url }}");
       if (!data || !data.length) {
         console.error("No integrations data");
-        const container = document.getElementById("container");
-        if (container) {
-          container.innerHTML =
-            "<p>Could not load integrations. Please try refreshing the page.</p>";
-        }
+        showLoadError(document.getElementById("container"));
         hideLoader();
         return;
       }
@@ -273,7 +318,7 @@ permalink: /integrations/
       const integHeading = document.querySelector(".integration-heading");
       if (integHeading) {
         const roundedIntegNumber = Math.floor(data.length / 10) * 10;
-        integHeading.innerHTML = `${roundedIntegNumber}+ Built-In Integrations`;
+        integHeading.textContent = `${roundedIntegNumber}+ Built-In Integrations`;
       }
 
       const rows = 9;
@@ -294,11 +339,7 @@ permalink: /integrations/
     } catch (err) {
       console.error("Failed to load integrations data:", err);
       hideLoader();
-      const container = document.getElementById("container");
-      if (container) {
-        container.innerHTML =
-          "<p>Could not load integrations. Please try refreshing the page.</p>";
-      }
+      showLoadError(document.getElementById("container"));
     }
   }
 
@@ -319,24 +360,45 @@ permalink: /integrations/
     for (let i = 0; i < table.length; i++) {
       const element = document.createElement("div");
       element.className = "element";
-      element.style.cursor = "pointer";
 
-      element.dataset.permalink = table[i].permalink || "";
+      const tileName = table[i].name == null ? "" : String(table[i].name);
+      const safePermalink = getSafeUrl(table[i].permalink);
+      element.dataset.permalink = safePermalink;
+
+      if (safePermalink) {
+        element.style.cursor = "pointer";
+        element.setAttribute("role", "link");
+        element.setAttribute("tabindex", "0");
+        element.setAttribute(
+          "aria-label",
+          tileName ? `View ${tileName} integration` : "View integration"
+        );
+        element.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openTileUrl(safePermalink);
+          }
+        });
+      }
 
       const symbol = document.createElement("div");
       symbol.className = "symbol";
-      const iconPath = table[i].color || "";
-
-      symbol.innerHTML =
-        '<img src="' +
-        iconPath +
-        '" style="height: 100%; width: 100%;" draggable="false" />';
+      const safeIconPath = getSafeUrl(table[i].color);
+      if (safeIconPath) {
+        const icon = document.createElement("img");
+        icon.src = safeIconPath;
+        icon.alt = "";
+        icon.style.height = "100%";
+        icon.style.width = "100%";
+        icon.setAttribute("draggable", "false");
+        symbol.appendChild(icon);
+      }
       symbol.style.height = "70px";
       element.appendChild(symbol);
 
       const details = document.createElement("div");
       details.className = "details";
-      details.innerHTML = table[i].name;
+      details.textContent = tileName;
 
       element.appendChild(details);
 
@@ -402,9 +464,12 @@ permalink: /integrations/
       targets.grid.push(object);
     }
 
+    const container = document.getElementById("container");
+    if (!container) return;
+
     renderer = new CSS3DRenderer();
     renderer.setSize(window.innerWidth, window.innerHeight - 100);
-    document.getElementById("container").appendChild(renderer.domElement);
+    container.appendChild(renderer.domElement);
 
     controls = new TrackballControls(camera, renderer.domElement);
     controls.minDistance = 500;
@@ -415,7 +480,6 @@ permalink: /integrations/
     });
 
     const activePointers = new Set();
-    const container = document.getElementById("container");
 
     // A tile opens its page when it is tapped, not when a drag that rotates
     // the view starts on it. TrackballControls captures the pointer, so the
@@ -426,7 +490,10 @@ permalink: /integrations/
     container.addEventListener("pointerdown", (e) => {
       activePointers.add(e.pointerId);
       isInteracting = true;
-      const tile = e.button === 0 && e.target.closest(".element");
+      const tile =
+        e.button === 0 && e.target && typeof e.target.closest === "function"
+          ? e.target.closest(".element")
+          : null;
       tilePress =
         tile && activePointers.size === 1
           ? { pointerId: e.pointerId, x: e.clientX, y: e.clientY, url: tile.dataset.permalink }
@@ -461,7 +528,7 @@ permalink: /integrations/
           e.button === 0 &&
           Math.hypot(e.clientX - press.x, e.clientY - press.y) <= TAP_SLOP_PX
         ) {
-          window.location.assign(press.url);
+          openTileUrl(press.url);
         }
       }
       if (activePointers.size === 0) {
@@ -489,18 +556,23 @@ permalink: /integrations/
     });
 
     const menuElement = document.getElementById("menu");
-    menuElement.addEventListener("click", function (e) {
-      const element = e.target;
-      if (!targets[element.id]) return;
-      element.classList.add("highlight_button");
-      removeClassFromElement(element.id);
-      transform(targets[element.id], 2000);
-    });
+    if (menuElement) {
+      menuElement.addEventListener("click", function (e) {
+        const element = e.target;
+        if (!targets[element.id]) return;
+        element.classList.add("highlight_button");
+        removeClassFromElement(element.id);
+        transform(targets[element.id], 2000);
+      });
+      if (menuElement.children[0]) {
+        menuElement.children[0].classList.add("highlight_button");
+      }
+    }
 
     transform(targets.table, 2000);
-    menuElement.children[0].classList.add("highlight_button");
 
     function removeClassFromElement(elementName) {
+      if (!menuElement) return;
       const menuElements = menuElement.children;
       const totalChildElements = menuElement.childElementCount;
 
@@ -514,10 +586,11 @@ permalink: /integrations/
     const searchInput = document.getElementById("integration-search");
     const searchStatus = document.getElementById("search-status");
     // Names are slugs like "aws-lambda-controller", so "aws lambda" should match too.
-    const normalize = (text) => text.toLowerCase().replace(/[-_\s]+/g, " ").trim();
+    const normalize = (text) => String(text ?? "").toLowerCase().replace(/[-_\s]+/g, " ").trim();
     const names = table.map((item) => normalize(item.name));
 
     function filterIntegrations() {
+      if (!searchInput) return;
       const query = normalize(searchInput.value);
       let matches = 0;
 
@@ -527,6 +600,7 @@ permalink: /integrations/
         if (isMatch) matches++;
       });
 
+      if (!searchStatus) return;
       if (!query) {
         searchStatus.textContent = "";
       } else if (matches === 0) {
@@ -536,8 +610,10 @@ permalink: /integrations/
       }
     }
 
-    searchInput.addEventListener("input", filterIntegrations);
-    filterIntegrations();
+    if (searchInput) {
+      searchInput.addEventListener("input", filterIntegrations);
+      filterIntegrations();
+    }
 
     window.addEventListener("resize", onWindowResize);
   }
