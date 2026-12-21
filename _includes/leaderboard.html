@@ -42,8 +42,9 @@
 
 </section>
 
+{%- capture esc_closing -%}<\/{%- endcapture -%}
 <script type="application/json" id="leaderboard-data">
-    {{ site.data.leaderboard.periods | jsonify }}
+    {{ site.data.leaderboard.periods | jsonify | replace: '</', esc_closing }}
 </script>
 
 <script>
@@ -81,6 +82,7 @@
         };
 
         var periodSelectEl = document.getElementById('period-select');
+        if (!periodSelectEl) return;
 
         Object.keys(names).forEach(function (val) {
             var opt = periodSelectEl.querySelector('option[value="' + val + '"]');
@@ -93,14 +95,14 @@
 <script>
 
     (function () {
+        var dataEl = document.getElementById('leaderboard-data');
         var leaderboardData;
         try {
-            leaderboardData = JSON.parse(document.getElementById('leaderboard-data').textContent) || {};
+            leaderboardData = (dataEl && JSON.parse(dataEl.textContent)) || {};
         } catch (e) {
             leaderboardData = {};
         }
-        var defaultPeriod = {{ site.data.leaderboard.default_period | jsonify
-    }};
+        var defaultPeriod = {{ site.data.leaderboard.default_period | jsonify | replace: '</', esc_closing }};
     var currentPeriod = defaultPeriod || 'weekly';
     var fallbackAvatar = '/assets/images/nav-icons/community.svg';
     var periodDescriptions = {
@@ -110,10 +112,64 @@
       all:     'across all time'
     };
 
-    function escapeHtml(str) {
-        var div = document.createElement('div');
-        div.textContent = str == null ? '' : String(str);
-        return div.innerHTML.replace(/"/g, '&quot;');
+    function hasControlOrBackslash(value) {
+        for (var i = 0; i < value.length; i++) {
+            var code = value.charCodeAt(i);
+            if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+        }
+        return false;
+    }
+
+    function sanitizeUrl(url, allowRelative) {
+        if (typeof url !== 'string') return '';
+        var trimmed = url.trim();
+        if (!trimmed || hasControlOrBackslash(trimmed)) return '';
+        if (trimmed.charAt(0) === '/') {
+            if (!allowRelative || trimmed.charAt(1) === '/') return '';
+            return trimmed;
+        }
+        try {
+            var parsed = new URL(trimmed);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                return trimmed;
+            }
+        } catch (e) {
+            return '';
+        }
+        return '';
+    }
+
+    function normalizeRank(rank) {
+        var n = Number(rank);
+        return Number.isInteger(n) && n > 0 ? n : 0;
+    }
+
+    function createEl(tag, className, text) {
+        var el = document.createElement(tag);
+        if (className) el.className = className;
+        if (text != null) el.textContent = String(text);
+        return el;
+    }
+
+    function createProfileLink(url, className) {
+        var safeUrl = sanitizeUrl(url, false);
+        if (!safeUrl) return createEl('span', className);
+        var link = createEl('a', className);
+        link.href = safeUrl;
+        link.setAttribute('target', '_blank');
+        link.setAttribute('rel', 'noopener noreferrer');
+        return link;
+    }
+
+    function createAvatar(avatarUrl, username, className) {
+        var img = createEl('img', className);
+        img.src = sanitizeUrl(avatarUrl, true) || fallbackAvatar;
+        img.alt = username == null ? '' : String(username);
+        img.onerror = function () {
+            this.onerror = null;
+            this.src = fallbackAvatar;
+        };
+        return img;
     }
 
     function updatePeriodDescription(period) {
@@ -129,92 +185,119 @@
 
     function renderPodium(users) {
         var podium = document.getElementById('leaderboard-podium');
-        var top3 = users.filter(function (u) { return u.rank <= 3; });
+        if (!podium) return;
+        podium.textContent = '';
 
-        podium.innerHTML = top3.map(function (user) {
-            return (
-                '<div class="podium-card podium-rank-' + user.rank + '">' +
-                '<div class="podium-card-body">' +
-                '<div class="podium-avatar-wrapper">' +
-                '<span class="medal ' + medalClass(user.rank) + '">' + user.rank + '</span>' +
-                '<a href="' + escapeHtml(user.profile_url) + '" target="_blank" rel="noopener">' +
-                '<img class="podium-avatar" src="' + escapeHtml(user.avatar) + '" alt="' + escapeHtml(user.username) + '" onerror="this.onerror=null; this.src=\'' + fallbackAvatar + '\';" />' +
-                '</a>' +
-                '</div>' +
-                '<a href="' + escapeHtml(user.profile_url) + '" target="_blank" rel="noopener" class="podium-username-link">' +
-                '<span class="podium-username">' + escapeHtml(user.username) + '</span>' +
-                '</a>' +
-                '<div class="podium-stats">' +
-                '<div class="podium-stat"><span class="podium-stat-label">Likes</span><span class="podium-stat-value">' + (Number(user.likes) || 0) + '</span></div>' +
-                '<div class="podium-stat"><span class="podium-stat-label">Posts</span><span class="podium-stat-value">' + (Number(user.posts) || 0) + '</span></div>' +
-                '<div class="podium-stat"><span class="podium-stat-label">Solutions</span><span class="podium-stat-value">' + (Number(user.solutions) || 0) + '</span></div>' +
-                '</div>' +
-                '<div class="podium-score">' + (Number(user.score) || 0) + ' pts</div>' +
-                '</div>' +
-                '</div>'
-            );
-        }).join('');
+        var top3 = users.filter(function (u) {
+            var r = normalizeRank(u && u.rank);
+            return r > 0 && r <= 3;
+        });
+
+        top3.forEach(function (user) {
+            var rank = normalizeRank(user.rank);
+            var card = createEl('div', 'podium-card podium-rank-' + rank);
+            var body = createEl('div', 'podium-card-body');
+            var avatarWrap = createEl('div', 'podium-avatar-wrapper');
+            avatarWrap.appendChild(createEl('span', 'medal ' + medalClass(rank), rank));
+
+            var avatarLink = createProfileLink(user.profile_url);
+            avatarLink.appendChild(createAvatar(user.avatar, user.username, 'podium-avatar'));
+            avatarWrap.appendChild(avatarLink);
+            body.appendChild(avatarWrap);
+
+            var nameLink = createProfileLink(user.profile_url, 'podium-username-link');
+            nameLink.appendChild(createEl('span', 'podium-username', user.username == null ? '' : user.username));
+            body.appendChild(nameLink);
+
+            var stats = createEl('div', 'podium-stats');
+            [
+                ['Likes', Number(user.likes) || 0],
+                ['Posts', Number(user.posts) || 0],
+                ['Solutions', Number(user.solutions) || 0]
+            ].forEach(function (pair) {
+                var stat = createEl('div', 'podium-stat');
+                stat.appendChild(createEl('span', 'podium-stat-label', pair[0]));
+                stat.appendChild(createEl('span', 'podium-stat-value', pair[1]));
+                stats.appendChild(stat);
+            });
+            body.appendChild(stats);
+            body.appendChild(createEl('div', 'podium-score', (Number(user.score) || 0) + ' pts'));
+            card.appendChild(body);
+            podium.appendChild(card);
+        });
     }
 
     function renderTable(users) {
         var tbody = document.getElementById('leaderboard-tbody');
-        var rest = users.filter(function (u) { return u.rank > 3; });
+        if (!tbody) return;
+        tbody.textContent = '';
 
-        tbody.innerHTML = rest.map(function (user) {
-            return (
-                '<tr class="leaderboard-row">' +
-                '<td class="leaderboard-rank">' + user.rank + '</td>' +
-                '<td class="leaderboard-member">' +
-                '<a href="' + escapeHtml(user.profile_url) + '" target="_blank" rel="noopener">' +
-                '<img class="leaderboard-avatar" src="' + escapeHtml(user.avatar) + '" alt="' + escapeHtml(user.username) + '" onerror="this.onerror=null; this.src=\'' + fallbackAvatar + '\';" />' +
-                '<span class="leaderboard-username">' + escapeHtml(user.username) + '</span>' +
-                '</a>' +
-                '</td>' +
-                '<td>' + (Number(user.likes) || 0) + '</td>' +
-                '<td>' + (Number(user.posts) || 0) + '</td>' +
-                '<td>' + (Number(user.solutions) || 0) + '</td>' +
-                '<td class="leaderboard-score">' + (Number(user.score) || 0) + '</td>' +
-                '</tr>'
-            );
-        }).join('');
+        var rest = users.filter(function (u) {
+            return normalizeRank(u && u.rank) > 3;
+        });
+
+        rest.forEach(function (user) {
+            var rank = normalizeRank(user.rank);
+            var row = createEl('tr', 'leaderboard-row');
+            row.appendChild(createEl('td', 'leaderboard-rank', rank));
+
+            var memberCell = createEl('td', 'leaderboard-member');
+            var memberLink = createProfileLink(user.profile_url);
+            memberLink.appendChild(createAvatar(user.avatar, user.username, 'leaderboard-avatar'));
+            memberLink.appendChild(createEl('span', 'leaderboard-username', user.username == null ? '' : user.username));
+            memberCell.appendChild(memberLink);
+            row.appendChild(memberCell);
+
+            row.appendChild(createEl('td', '', Number(user.likes) || 0));
+            row.appendChild(createEl('td', '', Number(user.posts) || 0));
+            row.appendChild(createEl('td', '', Number(user.solutions) || 0));
+            row.appendChild(createEl('td', 'leaderboard-score', Number(user.score) || 0));
+            tbody.appendChild(row);
+        });
     }
 
     function renderLeaderboard(period) {
-        var users = leaderboardData[period] || [];
+        var users = Array.isArray(leaderboardData[period]) ? leaderboardData[period] : [];
         updatePeriodDescription(period);
-        var hasActivity = users.some(function (u) { return u.score > 0; });
+        var hasActivity = users.some(function (u) { return u && Number(u.score) > 0; });
         var emptyState = document.getElementById('leaderboard-empty-state');
         var podium = document.getElementById('leaderboard-podium');
+        var tbody = document.getElementById('leaderboard-tbody');
         var wrapper = document.querySelector('.leaderboard-wrapper');
 
         if (!hasActivity) {
-            emptyState.textContent = 'No activity for this period yet.';
-            emptyState.style.display = '';
-            podium.style.display = 'none';
-            podium.innerHTML = '';
-            document.getElementById('leaderboard-tbody').innerHTML = '';
-            wrapper.style.display = 'none';
+            if (emptyState) {
+                emptyState.textContent = 'No activity for this period yet.';
+                emptyState.style.display = '';
+            }
+            if (podium) {
+                podium.style.display = 'none';
+                podium.textContent = '';
+            }
+            if (tbody) tbody.textContent = '';
+            if (wrapper) wrapper.style.display = 'none';
             return;
         }
 
-        emptyState.style.display = 'none';
-        podium.style.display = '';
-        wrapper.style.display = '';
+        if (emptyState) emptyState.style.display = 'none';
+        if (podium) podium.style.display = '';
+        if (wrapper) wrapper.style.display = '';
         renderPodium(users);
         renderTable(users);
         filterLeaderboard();
     }
 
     var periodSelect = document.getElementById('period-select');
-
-    periodSelect.value = currentPeriod;
-
-    periodSelect.addEventListener('change', function () {
-        currentPeriod = this.value;
-        renderLeaderboard(currentPeriod);
-    });
+    if (periodSelect) {
+        periodSelect.value = currentPeriod;
+        periodSelect.addEventListener('change', function () {
+            currentPeriod = this.value;
+            renderLeaderboard(currentPeriod);
+        });
+    }
 
     function filterLeaderboard() {
+        if (!document.getElementById('leaderboard-filter')) return;
         var input = document.getElementById('leaderboard-filter').value.toLowerCase();
         var visibleCount = 0;
 
@@ -239,6 +322,7 @@
         });
 
         var emptyState = document.getElementById('leaderboard-empty-state');
+        if (!emptyState) return;
         if (input && visibleCount === 0) {
             emptyState.textContent = 'No members match that search.';
             emptyState.style.display = '';
@@ -246,9 +330,12 @@
             emptyState.textContent = 'No activity for this period yet.';
             emptyState.style.display = rows.length === 0 && cards.length === 0 ? '' : 'none';
         }
-    };
+    }
 
-    document.getElementById('leaderboard-filter').addEventListener('input', filterLeaderboard);
+    var filterInput = document.getElementById('leaderboard-filter');
+    if (filterInput) {
+        filterInput.addEventListener('input', filterLeaderboard);
+    }
 
     renderLeaderboard(currentPeriod);
 }) ();

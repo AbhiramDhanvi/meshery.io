@@ -118,6 +118,17 @@ async function fetchCandidates(period, size = LEADERBOARD_SIZE) {
   return [...byUser.values()];
 }
 
+function buildAvatarUrl(avatarTemplate) {
+  if (typeof avatarTemplate !== 'string') return '';
+  const avatarPath = avatarTemplate.trim().replace('{size}', '200');
+  if (!avatarPath.startsWith('/') || avatarPath.startsWith('//')) return '';
+  for (let i = 0; i < avatarPath.length; i += 1) {
+    const code = avatarPath.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return '';
+  }
+  return `https://discuss.meshery.io${avatarPath}`;
+}
+
 function buildLeaderboard(items) {
   if (!items) return [];
 
@@ -129,8 +140,8 @@ function buildLeaderboard(items) {
     leaderboard.push({
       rank: 0,
       username: item.user.username,
-      avatar: item.user.avatar_template ? `https://discuss.meshery.io${item.user.avatar_template.replace('{size}', '200')}` : '',
-      profile_url: `https://discuss.meshery.io/u/${item.user.username}`,
+      avatar: buildAvatarUrl(item.user.avatar_template),
+      profile_url: `https://discuss.meshery.io/u/${encodeURIComponent(item.user.username)}`,
       posts: item.post_count || 0,
       likes: item.likes_received || 0,
       solutions: item.solutions || 0,
