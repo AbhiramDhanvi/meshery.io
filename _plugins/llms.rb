@@ -4,9 +4,15 @@ require "addressable/uri" # already a Jekyll dependency, no Gemfile change neede
 
 module LlmsTxt
   class Builder
+    ALLOWED_SCHEMES = %w[http https mailto tel].freeze
+
     DEFAULTS = {
       "content_selector"  => "main",
-      "exclude_selectors" => %w[nav footer aside script style noscript img picture svg form iframe],
+      "exclude_selectors" => [
+        "nav", "footer", "aside", "script", "style", "noscript",
+        "img", "picture", "svg", "form", "iframe",
+        "[hidden]", '[aria-hidden="true"]', "[inert]", '[role="dialog"]'
+      ],
       "exclude_paths"     => ["/404.html"]
     }.freeze
 
@@ -19,8 +25,8 @@ module LlmsTxt
     # llms.txt: the home page content as Markdown
     def llms
       home = entries.find { |d| d.url == "/" }
-      out  = +"# #{@site.config['title']}\n\n"
-      desc = @site.config["description"].to_s.strip
+      out  = +"# #{single_line(@site.config['title'])}\n\n"
+      desc = single_line(@site.config["description"])
       out << "> #{desc}\n\n" unless desc.empty?
       if home
         md = to_markdown(home)
@@ -32,13 +38,14 @@ module LlmsTxt
 
     # llms-full.txt: every page, post and collection document as Markdown
     def llms_full
-      out  = +"# #{@site.config['title']}\n\n"
-      desc = @site.config["description"].to_s.strip
+      out  = +"# #{single_line(@site.config['title'])}\n\n"
+      desc = single_line(@site.config["description"])
       out << "> #{desc}\n\n" unless desc.empty?
       ordered.each do |doc|
         md = to_markdown(doc)
         next if md.empty?
-        title = doc.data["title"] || doc.url
+        raw_title = doc.data["title"].to_s.strip
+        title = safe_heading(raw_title.empty? ? doc.url : raw_title)
         out << "---\n\n## #{title}\n\nURL: #{@base}#{normalized_path(doc)}\n\n#{md}\n\n"
       end
       out
@@ -54,11 +61,39 @@ module LlmsTxt
 
       (@site.pages + docs).select do |d|
         d.data["llms"] != false &&
+          !redirect_doc?(d) &&
           d.respond_to?(:output) &&
           (!d.respond_to?(:write?) || d.write?) && # skips output:false collections, future-dated and unpublished docs
           d.output_ext == ".html" &&               # works for extensionless permalinks too
           !@cfg["exclude_paths"].include?(d.url)
       end.uniq(&:url)
+    end
+
+    def redirect_doc?(doc)
+      redirect_to = doc.data["redirect_to"]
+      return true if redirect_to && !redirect_to.to_s.strip.empty?
+      return true if doc.data["layout"].to_s.strip.casecmp("redirect").zero?
+
+      false
+    end
+
+    def redirect_html?(html)
+      html.css("meta[http-equiv]").any? do |meta|
+        meta["http-equiv"].to_s.strip.casecmp("refresh").zero? &&
+          meta["content"].to_s.match?(/\burl\s*=/i)
+      end
+    end
+
+    def single_line(value)
+      value.to_s.gsub(/[\r\n]+/, " ").gsub(/\s+/, " ").strip
+    end
+
+    def safe_heading(value)
+      single_line(value).sub(/\A(#+)/) { |hashes| "\\#{hashes}" }
+    end
+
+    def has_control_or_backslash?(value)
+      value.match?(/[\x00-\x1f\x7f\\]/)
     end
 
     def ordered
@@ -89,6 +124,8 @@ module LlmsTxt
       return "" if raw.empty?
 
       html = Nokogiri::HTML(raw)
+      return "" if redirect_html?(html)
+
       node = html.at_css(@cfg["content_selector"]) || html.at_css("body")
       return "" unless node
 
@@ -100,20 +137,31 @@ module LlmsTxt
     end
 
     # Resolve relative links (#anchor, ../page, page.html, /root) against the
-    # document's own URL. External, protocol-relative, mailto: and tel: are untouched.
+    # document's own URL. Keep http(s), mailto:, tel:, and protocol-relative links;
+    # strip href on disallowed schemes or malformed/control-character URLs.
     def absolutize_links(node, doc)
       page_url = Addressable::URI.parse("#{@base}#{normalized_path(doc)}")
 
       node.css("a[href]").each do |a|
         href = a["href"].to_s.strip
-        next if href.empty? || href.start_with?("//")
+        next if href.empty?
+
+        if has_control_or_backslash?(href)
+          a.remove_attribute("href")
+          next
+        end
+
+        next if href.start_with?("//")
 
         begin
           uri = Addressable::URI.parse(href)
-          next if uri.scheme
+          if uri.scheme
+            a.remove_attribute("href") unless ALLOWED_SCHEMES.include?(uri.scheme.downcase)
+            next
+          end
           a["href"] = Addressable::URI.join(page_url, uri).normalize.to_s
         rescue Addressable::URI::InvalidURIError
-          next
+          a.remove_attribute("href")
         end
       end
     rescue Addressable::URI::InvalidURIError
