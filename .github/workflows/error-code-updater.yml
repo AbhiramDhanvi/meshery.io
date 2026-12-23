@@ -10,19 +10,29 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: error-code-updater
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   Update-error-codes:
     name: Error codes utility
     if: github.repository == 'meshery/meshery.io'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@master
+      - name: Harden Runner
+        uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           token: ${{ secrets.GH_ACCESS_TOKEN }}
           ref: "master"
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: ./assets/artifact-hub-pkg/go.mod
 
@@ -31,10 +41,10 @@ jobs:
           go run github.com/meshery/meshkit/cmd/errorutil -d ./assets/artifact-hub-pkg update -i ./assets/artifact-hub-pkg -o ./assets/artifact-hub-pkg
 
       - name: Pull changes from remote
-        run: git pull origin master
+        run: git pull --rebase --autostash origin master
 
       - name: Commit changes to meshery.io
-        uses: stefanzweifel/git-auto-commit-action@v4
+        uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7
         with:
           commit_user_name: l5io
           commit_user_email: ci@meshery.io
@@ -44,7 +54,7 @@ jobs:
           file_pattern: assets/artifact-hub-pkg/**.go assets/artifact-hub-pkg/component_info.json
 
       - name: Checkout meshery
-        uses: actions/checkout@master
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: "meshery/meshery"
           token: ${{ secrets.GH_ACCESS_TOKEN }}
@@ -65,4 +75,5 @@ jobs:
           fi
           git add ./docs/data/errorref/artifact-hub-pkg_errors_export.json
           git commit -m "[Docs] Error Code Reference: Updated codes for Artifact Hub Package" --signoff
+          git pull --rebase origin master
           git push origin master

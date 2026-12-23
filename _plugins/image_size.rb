@@ -13,17 +13,37 @@ module ImageSizeFilter
   EXTERNAL_URL = %r{\A(?:[a-z][a-z0-9+.-]*:|//)}i
 
   def image_size_attributes(image)
-    path = image.to_s.strip
+    raw = image.to_s
+    if raw.match?(/[\x00-\x1f\x7f\\]/)
+      Jekyll.logger.warn "Image size:", "#{raw.inspect} contains invalid characters and was skipped."
+      return ""
+    end
+
+    path = raw.strip
     return "" if path.empty? || path.match?(EXTERNAL_URL)
 
-    file = File.join(@context.registers[:site].source, path)
-    unless File.file?(file)
+    source_root = File.realpath(@context.registers[:site].source)
+    candidate = File.expand_path(path.sub(%r{\A/+}, ""), source_root)
+    prefix = source_root.end_with?("/") ? source_root : "#{source_root}/"
+
+    unless candidate.start_with?(prefix)
+      Jekyll.logger.warn "Image size:", "#{path} resolves outside the site source and was skipped."
+      return ""
+    end
+
+    unless File.file?(candidate)
       Jekyll.logger.warn "Image size:", "#{path} is not a file, so no space is reserved for it. " \
                                         "Use the path as it is on disk, without URL encoding."
       return ""
     end
 
-    width, height = File.open(file, "rb") { |io| FastImage.size(io) }
+    resolved = File.realpath(candidate)
+    unless resolved.start_with?(prefix)
+      Jekyll.logger.warn "Image size:", "#{path} resolves via symlink outside the site source and was skipped."
+      return ""
+    end
+
+    width, height = File.open(resolved, "rb") { |io| FastImage.size(io) }
     width && height ? %(width="#{width}" height="#{height}") : ""
   end
 end
