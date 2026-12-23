@@ -1,21 +1,23 @@
 {% assign sorted_tutorials = site.data.tutorials | sort: 'date' | reverse %}
-{% assign current_year = 'now' | date: '%Y' | plus: 0 %}
+{% assign now_epoch = 'now' | date: '%s' | plus: 0 %}
+{% assign new_window_seconds = 7776000 %}
 
 <div class="tutorials-table-wrapper">
   <table class="tutorials-table">
     <thead>
       <tr>
-        <th class="date-column">Date</th>
-        <th class="topic-column">Topic</th>
-        <th class="resources-column">Resources</th>
-        <th class="presenters-column">Presenters</th>
+        <th scope="col" class="date-column">Date</th>
+        <th scope="col" class="topic-column">Topic</th>
+        <th scope="col" class="resources-column">Resources</th>
+        <th scope="col" class="presenters-column">Presenters</th>
       </tr>
     </thead>
     <tbody>
       {% for tutorial in sorted_tutorials %}
-        {% assign tutorial_date = tutorial.date | date: '%Y' | plus: 0 %}
+        {% assign tutorial_epoch = tutorial.date | date: '%s' | plus: 0 %}
+        {% assign age_seconds = now_epoch | minus: tutorial_epoch %}
         {% assign is_new = false %}
-        {% if tutorial_date == current_year %}
+        {% if age_seconds >= 0 and age_seconds <= new_window_seconds %}
           {% assign is_new = true %}
         {% endif %}
 
@@ -28,7 +30,7 @@
           <!-- Topic Column -->
           <td class="topic-column">
             <p class="newBadge">
-              {{ tutorial.topic }}
+              {{ tutorial.topic | escape }}
               {% if is_new %}
                 <img src="{{ site.baseurl }}/assets/images/newcomers/new-badge.png" alt="New" />
               {% endif %}
@@ -39,14 +41,22 @@
           <td class="resources-column">
             <p>
               {% if tutorial.resources.slides %}
+                {% capture safe_slides_url %}{% include safe-url.html url=tutorial.resources.slides %}{% endcapture %}
+                {% assign safe_slides_url = safe_slides_url | strip %}
+                {% if safe_slides_url != "" %}
                 <span>
-                  <a href="{{ tutorial.resources.slides }}" target="_blank" rel="noreferrer">Slides</a>
+                  <a href="{{ safe_slides_url | escape }}" target="_blank" rel="noopener noreferrer">Slides</a>
                 </span>
+                {% endif %}
               {% endif %}
               {% if tutorial.resources.recording %}
+                {% capture safe_recording_url %}{% include safe-url.html url=tutorial.resources.recording %}{% endcapture %}
+                {% assign safe_recording_url = safe_recording_url | strip %}
+                {% if safe_recording_url != "" %}
                 <span>
-                  <a href="{{ tutorial.resources.recording }}" target="_blank" rel="noreferrer">Recording</a>
+                  <a href="{{ safe_recording_url | escape }}" target="_blank" rel="noopener noreferrer">Recording</a>
                 </span>
+                {% endif %}
               {% endif %}
             </p>
           </td>
@@ -54,9 +64,7 @@
           <!-- Presenters Column -->
           <td class="presenters-column">
             {% for presenter in tutorial.presenters %}
-              <span>
-                  {{ presenter.name }}
-              </span>
+              <span>{{ presenter.name | escape }}</span>{% unless forloop.last %}, {% endunless %}
             {% endfor %}
           </td>
         </tr>
